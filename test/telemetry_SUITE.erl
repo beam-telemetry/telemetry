@@ -10,7 +10,7 @@
 all() -> [persist_with_existing_handlers, {group, ets}, {group, persisted}].
 
 groups() ->
-    Tests = [bad_event_names, duplicate_attach, invoke_handler,
+    Tests = [bad_event_names, duplicate_attach, duplicate_event_names, invoke_handler,
      list_handlers, list_for_prefix, detach_on_exception,
      no_execute_detached, no_execute_on_prefix, no_execute_on_specific,
      handler_on_multiple_events, remove_all_handler_on_failure,
@@ -70,7 +70,36 @@ bad_event_names(Config) ->
     HandlerId = ?config(id, Config),
     ?assertError(badarg, telemetry:attach(HandlerId, ["some", event], fun ?MODULE:echo_event/4, [])),
     ?assertError(badarg, telemetry:attach(HandlerId, hello, fun ?MODULE:echo_event/4, [])),
-    ?assertError(badarg, telemetry:attach(HandlerId, [], fun ?MODULE:echo_event/4, [])).
+    ?assertError(badarg, telemetry:attach(HandlerId, [], fun ?MODULE:echo_event/4, [])),
+    ?assertError(badarg, telemetry:attach_many(HandlerId, [], fun ?MODULE:echo_event/4, [])).
+
+%% duplicate event names in attach_many attach the handler only once per event
+duplicate_event_names(Config) ->
+    HandlerId = ?config(id, Config),
+    Event = [some, event],
+    HandlerConfig = #{send_to => self()},
+    telemetry:attach_many(HandlerId, [Event, Event], fun ?MODULE:echo_event/4, HandlerConfig),
+
+    ?assertMatch([#{id := HandlerId, event_name := Event}],
+                 telemetry:list_handlers(Event)),
+
+    telemetry:execute(Event, #{}, #{}),
+
+    receive
+        {event, Event, #{}, #{}, HandlerConfig} ->
+            ok
+    after
+        1000 ->
+            ct:fail(timeout_receive_echo)
+    end,
+
+    receive
+        {event, Event, _, _, _} ->
+            ct:fail(handler_invoked_twice)
+    after
+        100 ->
+            ok
+    end.
 
 %% attaching returns error if handler with the same ID already exist
 duplicate_attach(Config) ->

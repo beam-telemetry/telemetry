@@ -131,7 +131,7 @@ Note that you should not rely on the order in which handlers are invoked.
       Function :: handler_function(),
       Config :: handler_config().
 attach_many(HandlerId, EventNames, Function, Config) when is_function(Function, 4) ->
-    assert_event_names(EventNames),
+    UniqueEventNames = assert_event_names(EventNames),
     case erlang:fun_info(Function, type) of
         {type, external} ->
             ok;
@@ -143,7 +143,7 @@ attach_many(HandlerId, EventNames, Function, Config) when is_function(Function, 
                         type => local},
                       #{domain => [telemetry], report_cb => fun ?MODULE:report_cb/1})
     end,
-    telemetry_handler_table:insert(HandlerId, EventNames, Function, Config).
+    telemetry_handler_table:insert(HandlerId, UniqueEventNames, Function, Config).
 
 ?DOC("""
 Persist telemetry handlers.
@@ -433,9 +433,17 @@ list_handlers(EventPrefix) ->
 
 %%
 
--spec assert_event_names(term()) -> [ok].
-assert_event_names(List) when is_list(List) ->
-    [assert_event_name(E) || E <- List];
+%% Validates the event names and returns them without duplicates, so a
+%% handler is stored (and invoked) only once per event.
+-spec assert_event_names(term()) -> [event_name(), ...].
+assert_event_names([_ | _] = List) ->
+    lists:foldr(fun(EventName, Acc) ->
+                        assert_event_name(EventName),
+                        case lists:member(EventName, Acc) of
+                            true -> Acc;
+                            false -> [EventName | Acc]
+                        end
+                end, [], List);
 assert_event_names(Term) ->
     erlang:error(badarg, Term).
 
